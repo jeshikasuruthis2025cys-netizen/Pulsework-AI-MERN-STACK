@@ -1,92 +1,109 @@
 import React from "react";
 import {
-  BrowserRouter,
-  Routes,
-  Route,
-  Navigate
+    BrowserRouter,
+    Routes,
+    Route,
+    Navigate,
+    useLocation
 } from "react-router-dom";
 
-// Import existing pages
 import Landing from "./pages/Landing";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
 import Dashboard from "./pages/Dashboard";
 
-// Protected Route
+/* =====================================
+   PROTECTED ROUTE
+===================================== */
+
 function ProtectedRoute({ children }) {
-  const user = localStorage.getItem("pulseworksUser");
-  const token = localStorage.getItem("pulseworks_token");
+    const location = useLocation();
 
-  if (!user || !token) {
-    return <Navigate to="/login" replace />;
-  }
+    const user = localStorage.getItem("pulseworksUser");
+    const token = localStorage.getItem("pulseworks_token");
 
-  return children;
+    if (!user || !token) {
+        return (
+            <Navigate
+                to="/login"
+                replace
+                state={{ from: location }}
+            />
+        );
+    }
+
+    return children;
 }
 
-// Public Route
+/* =====================================
+   PUBLIC ROUTE
+===================================== */
+
 function PublicRoute({ children }) {
-  const user = localStorage.getItem("pulseworksUser");
-  const token = localStorage.getItem("pulseworks_token");
+    const user = localStorage.getItem("pulseworksUser");
+    const token = localStorage.getItem("pulseworks_token");
 
-  if (user && token) {
-    return <Navigate to="/dashboard" replace />;
-  }
+    if (user && token) {
+        return <Navigate to="/dashboard" replace />;
+    }
 
-  return children;
+    return children;
 }
 
-// Main App
+/* =====================================
+   MAIN APP
+===================================== */
+
 function App() {
-  return (
-    <BrowserRouter>
-      <Routes>
+    return (
+        <BrowserRouter>
+            <Routes>
 
-        {/* Landing Page */}
-        <Route
-          path="/"
-          element={<Landing />}
-        />
+                {/* LANDING PAGE */}
+                <Route
+                    path="/"
+                    element={<Landing />}
+                />
 
-        {/* Login Page */}
-        <Route
-          path="/login"
-          element={
-            <PublicRoute>
-              <Login />
-            </PublicRoute>
-          }
-        />
+                {/* LOGIN PAGE */}
+                <Route
+                    path="/login"
+                    element={
+                        <PublicRoute>
+                            <Login />
+                        </PublicRoute>
+                    }
+                />
 
-        {/* Register Page */}
-        <Route
-          path="/register"
-          element={
-            <PublicRoute>
-              <Register />
-            </PublicRoute>
-          }
-        />
+                {/* REGISTER PAGE */}
+                <Route
+                    path="/register"
+                    element={
+                        <PublicRoute>
+                            <Register />
+                        </PublicRoute>
+                    }
+                />
 
-        {/* Protected Dashboard */}
-        <Route
-          path="/dashboard"
-          element={
-            <ProtectedRoute>
-              <Dashboard />
-            </ProtectedRoute>
-          }
-        />
+                {/* DASHBOARD */}
+                <Route
+                    path="/dashboard"
+                    element={
+                        <ProtectedRoute>
+                            <Dashboard />
+                        </ProtectedRoute>
+                    }
+                />
 
-        {/* Invalid Routes */}
-        <Route
-          path="*"
-          element={<Navigate to="/" replace />}
-        />
+                {/* UNKNOWN ROUTES */}
+                <Route
+                    path="*"
+                    element={<Navigate to="/" replace />}
+                />
 
-      </Routes>
-    </BrowserRouter>
-  );
+            </Routes>
+        </BrowserRouter>
+    );
 }
 
 export default App;

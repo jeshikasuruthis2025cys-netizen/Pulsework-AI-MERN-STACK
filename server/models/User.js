@@ -31,6 +31,12 @@ const userSchema = new mongoose.Schema(
         isActive: {
             type: Boolean,
             default: true
+        },
+
+        // JWT TOKEN VERSION
+        tokenVersion: {
+            type: Number,
+            default: 0
         }
     },
     {

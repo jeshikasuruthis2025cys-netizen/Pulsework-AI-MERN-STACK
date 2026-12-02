@@ -2,18 +2,23 @@ import axios from "axios";
 
 const API = axios.create({
     baseURL: "http://localhost:5000/api",
-    headers: {
-        "Content-Type": "application/json"
-    }
+    timeout: 60000
 });
 
-// Automatically attach JWT token to requests
 API.interceptors.request.use(
     (config) => {
-        const token = localStorage.getItem("pulseworks_token");
+        const token =
+            localStorage.getItem("pulseworks_token") ||
+            localStorage.getItem("token");
 
         if (token) {
             config.headers.Authorization = `Bearer ${token}`;
+        }
+
+        // Let Axios set the correct Content-Type and multipart boundary.
+        if (config.data instanceof FormData) {
+            delete config.headers["Content-Type"];
+            delete config.headers["content-type"];
         }
 
         return config;

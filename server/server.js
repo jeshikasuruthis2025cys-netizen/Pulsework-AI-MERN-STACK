@@ -1,86 +1,132 @@
+import "dotenv/config";
+
 import express from "express";
 import cors from "cors";
-import dotenv from "dotenv";
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
 
 import connectDB from "./config/db.js";
-import authRoutes from "./routes/AuthRoutes.js";
 
-dotenv.config();
+import AuthRoutes from "./routes/AuthRoutes.js";
+import TaskRoutes from "./routes/TaskRoutes.js";
+import UploadRoutes from "./routes/UploadRoutes.js";
 
 const app = express();
 
-// Security
+const PORT = process.env.PORT || 5000;
+
+// =====================================
+// SECURITY MIDDLEWARE
+// =====================================
+
 app.use(helmet());
 
-// CORS
 app.use(cors({
-    origin: [
-        "http://localhost:5173",
-        "http://localhost:5174"
-    ],
+    origin: "http://localhost:5173",
     credentials: true
 }));
 
-// Middleware
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({
+    limit: "10mb"
+}));
 
-// Rate limiter
+app.use(express.urlencoded({
+    extended: true,
+    limit: "10mb"
+}));
+
+// =====================================
+// RATE LIMITER
+// =====================================
+
 const limiter = rateLimit({
     windowMs: 15 * 60 * 1000,
-    limit: 100
+    max: 100,
+    message: {
+        success: false,
+        message: "Too many requests. Please try again later."
+    }
 });
 
 app.use("/api", limiter);
 
-// Home route
+// =====================================
+// HOME ROUTE
+// =====================================
+
 app.get("/", (req, res) => {
-    res.json({
+    res.status(200).json({
         success: true,
-        message: "Welcome to PulseWorks AI Backend"
+        message: "Welcome to PulseWorks AI Backend",
+        status: "Running"
     });
 });
 
-// Health route
-app.get("/api/health", (req, res) => {
-    res.json({
-        success: true,
-        message: "API is healthy"
-    });
-});
+// =====================================
+// API ROUTES
+// =====================================
 
-// Authentication routes
-app.use("/api/auth", authRoutes);
+// AUTHENTICATION
+app.use("/api/auth", AuthRoutes);
 
-// 404 handler
+// TASK MANAGEMENT
+app.use("/api/tasks", TaskRoutes);
+
+// FILE UPLOAD
+app.use("/api/upload", UploadRoutes);
+
+// =====================================
+// 404 ROUTE
+// Keep this AFTER all API routes
+// =====================================
+
 app.use((req, res) => {
     res.status(404).json({
         success: false,
-        message: "API route not found"
+        message: "API route not found",
+        path: req.originalUrl
     });
 });
 
-// Start server
-const PORT = process.env.PORT || 5000;
+// =====================================
+// ERROR HANDLER
+// =====================================
+
+app.use((error, req, res, next) => {
+    console.error("SERVER ERROR:", error);
+
+    res.status(error.status || 500).json({
+        success: false,
+        message: error.message || "Internal server error"
+    });
+});
+
+// =====================================
+// DATABASE + SERVER START
+// =====================================
 
 const startServer = async () => {
     try {
         await connectDB();
 
         app.listen(PORT, () => {
-            console.log("================================");
-            console.log("PULSEWORKS AI BACKEND");
-            console.log("================================");
-            console.log(`Server running: http://localhost:${PORT}`);
+            console.log("--------------------------------");
+            console.log("       PULSEWORKS AI");
+            console.log("--------------------------------");
+            console.log(`Server: http://localhost:${PORT}`);
             console.log("MongoDB: Connected");
+            console.log("Helmet: Enabled");
+            console.log("CORS: Enabled");
+            console.log("Express JSON: Enabled");
+            console.log("Rate Limiter: Enabled");
             console.log("Authentication: Enabled");
-            console.log("================================");
+            console.log("Task API: Enabled");
+            console.log("Upload API: Enabled");
+            console.log("--------------------------------");
         });
 
     } catch (error) {
-        console.error("Server startup failed:", error.message);
+        console.error("SERVER STARTUP FAILED:", error.message);
         process.exit(1);
     }
 };

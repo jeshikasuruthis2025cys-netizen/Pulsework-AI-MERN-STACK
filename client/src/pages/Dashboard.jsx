@@ -1,455 +1,1190 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 
 import {
-  Activity,
-  LayoutDashboard,
-  CheckSquare,
-  FolderKanban,
-  BrainCircuit,
-  Bell,
-  Users,
-  LogOut,
-  Plus,
-  Search,
-  Pencil,
-  Trash2,
-  X,
-  ClipboardList,
+    LayoutDashboard,
+    LogOut,
+    Plus,
+    FileText,
+    Clock,
+    CircleAlert,
+    CircleCheck,
+    Search,
+    Paperclip,
+    X,
+    LoaderCircle,
+    Pencil,
+    Trash2,
+    CalendarDays,
+    Image as ImageIcon,
+    FolderOpen
 } from "lucide-react";
 
-import "./Dashboard.css";
+import API from "../services/api";
 
-const initialTasks = [
-  {
-    id: 1,
-    title: "Review security documentation",
-    description: "Review the latest security documents.",
-    priority: "High",
-    status: "In Progress",
-  },
-  {
-    id: 2,
-    title: "Prepare project presentation",
-    description: "Complete the project presentation.",
-    priority: "Medium",
-    status: "Pending",
-  },
-  {
-    id: 3,
-    title: "Update team workspace",
-    description: "Update the workspace information.",
-    priority: "Low",
-    status: "Completed",
-  },
-];
+import "./Dashboard.css";
+import "./DashboardAttachments.css";
+
+/* =========================================
+   CONFIGURATION
+========================================= */
+const MAX_FILE_SIZE = 10 * 1024 * 1024;
 
 const emptyForm = {
-  title: "",
-  description: "",
-  priority: "Medium",
-  status: "Pending",
+    title: "",
+    description: "",
+    priority: "Medium",
+    status: "To Do",
+    dueDate: "",
+    attachments: []
 };
 
-export default function Dashboard() {
-  const navigate = useNavigate();
+const getTaskId = (task) => task?._id || task?.id;
 
-  const user = JSON.parse(
-    localStorage.getItem("pulseworksUser") || "{}"
-  );
-
-  const [tasks, setTasks] = useState(() => {
-    try {
-      const saved = localStorage.getItem("pulseworksTasks");
-      return saved ? JSON.parse(saved) : initialTasks;
-    } catch {
-      return initialTasks;
-    }
-  });
-
-  const [showModal, setShowModal] = useState(false);
-  const [editingId, setEditingId] = useState(null);
-  const [form, setForm] = useState(emptyForm);
-
-  const [search, setSearch] = useState("");
-  const [filterStatus, setFilterStatus] = useState("All");
-
-  useEffect(() => {
-    localStorage.setItem("pulseworksTasks", JSON.stringify(tasks));
-  }, [tasks]);
-
-  const logout = () => {
-    localStorage.removeItem("pulseworksUser");
-    localStorage.removeItem("pulseworks_token");
-    navigate("/login", { replace: true });
-  };
-
-  // Dashboard statistics
-  const totalTasks = tasks.length;
-
-  const inProgressTasks = tasks.filter(
-    (task) => task.status === "In Progress"
-  ).length;
-
-  const completedTasks = tasks.filter(
-    (task) => task.status === "Completed"
-  ).length;
-
-  const filteredTasks = useMemo(() => {
-    return tasks.filter((task) => {
-      const matchesStatus =
-        filterStatus === "All" || task.status === filterStatus;
-      const searchText = search.trim().toLowerCase();
-      const matchesSearch =
-        !searchText ||
-        task.title.toLowerCase().includes(searchText) ||
-        task.description.toLowerCase().includes(searchText);
-
-      return matchesStatus && matchesSearch;
-    });
-  }, [tasks, search, filterStatus]);
-
-  const openAddTask = () => {
-    setEditingId(null);
-    setForm(emptyForm);
-    setShowModal(true);
-  };
-
-  const openEditTask = (task) => {
-    setEditingId(task.id);
-    setForm({
-      title: task.title,
-      description: task.description,
-      priority: task.priority,
-      status: task.status,
-    });
-    setShowModal(true);
-  };
-
-  const closeModal = () => {
-    setShowModal(false);
-    setEditingId(null);
-    setForm(emptyForm);
-  };
-
-  const saveTask = (event) => {
-    event.preventDefault();
-
-    if (!form.title.trim()) return;
-
-    if (editingId !== null) {
-      setTasks((currentTasks) =>
-        currentTasks.map((task) =>
-          task.id === editingId
-            ? { ...task, ...form, title: form.title.trim(), description: form.description.trim() }
-            : task
-        )
-      );
-    } else {
-      setTasks((currentTasks) => [
-        ...currentTasks,
-        {
-          id: Date.now(),
-          ...form,
-          title: form.title.trim(),
-          description: form.description.trim(),
-        },
-      ]);
-    }
-
-    closeModal();
-  };
-
-  const deleteTask = (taskId) => {
-    setTasks((currentTasks) =>
-      currentTasks.filter((task) => task.id !== taskId)
+const getErrorMessage = (error) => {
+    return (
+        error?.response?.data?.message ||
+        error?.message ||
+        "Something went wrong. Please try again."
     );
-  };
+};
 
-  const updateTaskStatus = (taskId, status) => {
-    setTasks((currentTasks) =>
-      currentTasks.map((task) =>
-        task.id === taskId ? { ...task, status } : task
-      )
-    );
-  };
+const formatDate = (date) => {
+    if (!date) return "";
 
-  return (
-    <div className="dashboard-layout">
-      <aside className="dashboard-sidebar">
-        <Link to="/dashboard" className="dashboard-brand">
-          <Activity /> PULSEWORKS
-        </Link>
+    const parsedDate = new Date(date);
 
-        <p className="sidebar-label">WORKSPACE</p>
-        <Link to="/dashboard" className="sidebar-active">
-          <LayoutDashboard /> Overview
-        </Link>
-        <Link to="/dashboard">
-          <CheckSquare /> My Tasks
-        </Link>
-        <Link to="/dashboard">
-          <FolderKanban /> Projects
-        </Link>
-        <Link to="/dashboard">
-          <Users /> Team Members
-        </Link>
+    if (Number.isNaN(parsedDate.getTime())) return "";
 
-        <p className="sidebar-label">INTELLIGENCE</p>
-        <Link to="/dashboard">
-          <BrainCircuit /> AI Assistant
-        </Link>
-        <Link to="/dashboard">
-          <Bell /> Notifications
-        </Link>
+    return parsedDate.toLocaleDateString("en-IN", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric"
+    });
+};
 
-        <button className="sidebar-logout" onClick={logout}>
-          <LogOut /> Logout
-        </button>
-      </aside>
+const getDateInputValue = (date) => {
+    if (!date) return "";
 
-      <main className="dashboard-main">
-        <header className="dashboard-header">
-          <div>
-            <span>WORKSPACE / OVERVIEW</span>
-            <h2>Dashboard</h2>
-          </div>
-          <div className="dashboard-user">
-            <div className="user-avatar">
-              {(user.name || user.email || "U").charAt(0).toUpperCase()}
-            </div>
-            <div>
-              <strong>{user.name || "Workspace Member"}</strong>
-              <small>{user.email || ""}</small>
-            </div>
-          </div>
-        </header>
+    const parsedDate = new Date(date);
 
-        <section className="welcome-banner">
-          <div>
-            <span>YOUR WORKSPACE</span>
-            <h1>Welcome back, {user.name || "Member"}!</h1>
-            <p>Let's make today productive and meaningful.</p>
-          </div>
-          <BrainCircuit size={65} />
-        </section>
+    if (Number.isNaN(parsedDate.getTime())) return "";
 
-        <section className="dashboard-stats">
-          <div className="stat-card">
-            <span>Total Tasks</span>
-            <h2>{totalTasks}</h2>
-            <small>Across your workspace</small>
-          </div>
-          <div className="stat-card">
-            <span>In Progress</span>
-            <h2>{inProgressTasks}</h2>
-            <small>Currently active</small>
-          </div>
-          <div className="stat-card">
-            <span>Completed</span>
-            <h2>{completedTasks}</h2>
-            <small>Successfully finished</small>
-          </div>
-          <div className="stat-card">
-            <span>Projects</span>
-            <h2>05</h2>
-            <small>Workspace projects</small>
-          </div>
-        </section>
+    const year = parsedDate.getFullYear();
+    const month = String(parsedDate.getMonth() + 1).padStart(2, "0");
+    const day = String(parsedDate.getDate()).padStart(2, "0");
 
-        <section className="dashboard-content">
-          <div className="dashboard-panel">
-            <div className="panel-heading">
-              <div>
-                <span>WORK MANAGEMENT</span>
-                <h3>Recent Tasks</h3>
-              </div>
-              <button className="add-task-button" onClick={openAddTask}>
-                <Plus size={17} /> Add Task
-              </button>
-            </div>
+    return `${year}-${month}-${day}`;
+};
 
-            <div className="task-controls">
-              <div className="task-search">
-                <Search size={17} />
-                <input
-                  type="search"
-                  placeholder="Search tasks..."
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                />
-              </div>
-              <select
-                value={filterStatus}
-                onChange={(event) => setFilterStatus(event.target.value)}
-              >
-                <option>All</option>
-                <option>Pending</option>
-                <option>In Progress</option>
-                <option>Completed</option>
-              </select>
-            </div>
+/* =========================================
+   DASHBOARD COMPONENT
+========================================= */
 
-            <div className="task-list">
-              {filteredTasks.length === 0 ? (
-                <div className="empty-tasks">
-                  <ClipboardList size={38} />
-                  <h3>No tasks found</h3>
-                  <p>Try another search or add a new task.</p>
-                </div>
-              ) : (
-                filteredTasks.map((task) => (
-                  <div className="dashboard-task" key={task.id}>
-                    <div className="task-information">
-                      <strong>{task.title}</strong>
-                      <small>{task.priority} priority</small>
-                      {task.description && <p>{task.description}</p>}
-                    </div>
-                    <div className="task-actions">
-                      <select
-                        aria-label={`Status for ${task.title}`}
-                        value={task.status}
-                        onChange={(event) =>
-                          updateTaskStatus(task.id, event.target.value)
-                        }
-                      >
-                        <option>Pending</option>
-                        <option>In Progress</option>
-                        <option>Completed</option>
-                      </select>
-                      <button
-                        type="button"
-                        aria-label={`Edit ${task.title}`}
-                        onClick={() => openEditTask(task)}
-                      >
-                        <Pencil size={16} />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Delete ${task.title}`}
-                        onClick={() => deleteTask(task.id)}
-                      >
-                        <Trash2 size={16} />
-                      </button>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
+function Dashboard() {
+    const navigate = useNavigate();
 
-          <div className="dashboard-panel ai-insight">
-            <BrainCircuit size={30} />
-            <span>AI PRODUCTIVITY</span>
-            <h3>Your workspace assistant</h3>
-            <p>
-              Get task summaries, document answers and productivity insights
-              from one intelligent assistant.
-            </p>
-            <button type="button">
-              Explore AI Assistant <Plus size={16} />
-            </button>
-          </div>
-        </section>
-      </main>
+    const [tasks, setTasks] = useState([]);
+    const [loading, setLoading] = useState(true);
 
-      {showModal && (
-        <div className="task-modal-overlay" onMouseDown={closeModal}>
-          <div
-            className="task-modal"
-            onMouseDown={(event) => event.stopPropagation()}
-          >
-            <div className="task-modal-heading">
-              <div>
-                <span>TASK DETAILS</span>
-                <h2>{editingId !== null ? "Edit Task" : "Add Task"}</h2>
-              </div>
-              <button
-                type="button"
-                className="modal-close"
-                aria-label="Close"
-                onClick={closeModal}
-              >
-                <X size={18} />
-              </button>
-            </div>
+    const [modalOpen, setModalOpen] = useState(false);
+    const [editingId, setEditingId] = useState(null);
 
-            <form onSubmit={saveTask}>
-              <label htmlFor="task-title">Title</label>
-              <input
-                id="task-title"
-                value={form.title}
-                onChange={(event) =>
-                  setForm((current) => ({ ...current, title: event.target.value }))
+    const [form, setForm] = useState(emptyForm);
+    const [selectedFiles, setSelectedFiles] = useState([]);
+
+    const [uploading, setUploading] = useState(false);
+    const [uploadProgress, setUploadProgress] = useState("");
+
+    const [error, setError] = useState("");
+    const [search, setSearch] = useState("");
+    const [filterStatus, setFilterStatus] = useState("All");
+
+    /* =====================================
+       FETCH TASKS
+    ===================================== */
+
+    const fetchTasks = async () => {
+        try {
+            setLoading(true);
+            setError("");
+
+            const response = await API.get("/tasks");
+
+            setTasks(response.data.tasks || []);
+
+        } catch (err) {
+            console.error("FETCH TASKS ERROR:", err);
+            setError(getErrorMessage(err));
+
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    useEffect(() => {
+        fetchTasks();
+    }, []);
+
+    /* =====================================
+       LOGOUT
+    ===================================== */
+
+    const handleLogout = () => {
+        localStorage.removeItem("pulseworksUser");
+        localStorage.removeItem("pulseworks_token");
+        localStorage.removeItem("token");
+
+        navigate("/login");
+    };
+
+    /* =====================================
+       OPEN ADD TASK MODAL
+    ===================================== */
+
+    const openAddTask = () => {
+        setEditingId(null);
+        setForm({ ...emptyForm, attachments: [] });
+        setSelectedFiles([]);
+        setError("");
+        setUploadProgress("");
+        setModalOpen(true);
+    };
+
+    /* =====================================
+       OPEN EDIT TASK MODAL
+    ===================================== */
+
+    const openEditTask = (task) => {
+        setEditingId(getTaskId(task));
+
+        setForm({
+            title: task.title || "",
+            description: task.description || "",
+            priority: task.priority || "Medium",
+            status: task.status || "To Do",
+            dueDate: getDateInputValue(task.dueDate),
+            attachments: task.attachments || []
+        });
+
+        setSelectedFiles([]);
+        setError("");
+        setUploadProgress("");
+        setModalOpen(true);
+    };
+
+    /* =====================================
+       CLOSE MODAL
+    ===================================== */
+
+    const closeModal = () => {
+        if (uploading) return;
+
+        setModalOpen(false);
+        setEditingId(null);
+        setForm(emptyForm);
+        setSelectedFiles([]);
+        setError("");
+        setUploadProgress("");
+    };
+
+    /* =====================================
+       FORM INPUT CHANGE
+    ===================================== */
+
+    const handleChange = (event) => {
+        const { name, value } = event.target;
+
+        setForm((previous) => ({
+            ...previous,
+            [name]: value
+        }));
+    };
+
+    /* =====================================
+       SELECT FILES
+    ===================================== */
+
+    const handleFileSelect = (event) => {
+        const files = Array.from(event.target.files || []);
+
+        setError("");
+
+        const validFiles = [];
+
+        for (const file of files) {
+            if (file.size > MAX_FILE_SIZE) {
+                setError(
+                    `${file.name} is larger than 10 MB. Please select a smaller file.`
+                );
+                continue;
+            }
+
+            const duplicate = selectedFiles.some(
+                (existingFile) =>
+                    existingFile.name === file.name &&
+                    existingFile.size === file.size &&
+                    existingFile.lastModified === file.lastModified
+            );
+
+            if (!duplicate) {
+                validFiles.push(file);
+            }
+        }
+
+        setSelectedFiles((previous) => [
+            ...previous,
+            ...validFiles
+        ]);
+
+        // Reset input so the same file can be selected again.
+        event.target.value = "";
+    };
+
+    /* =====================================
+       REMOVE SELECTED FILE
+    ===================================== */
+
+    const removeSelectedFile = (index) => {
+        setSelectedFiles((previous) =>
+            previous.filter((_, i) => i !== index)
+        );
+    };
+
+    /* =====================================
+       REMOVE EXISTING ATTACHMENT
+    ===================================== */
+
+    const removeExistingAttachment = (index) => {
+        setForm((previous) => ({
+            ...previous,
+            attachments: previous.attachments.filter(
+                (_, i) => i !== index
+            )
+        }));
+    };
+
+    /* =====================================
+       UPLOAD FILES TO CLOUDINARY
+    ===================================== */
+
+    const uploadSelectedFiles = async () => {
+        const uploadedAttachments = [];
+
+        for (let index = 0; index < selectedFiles.length; index++) {
+            const file = selectedFiles[index];
+
+            setUploadProgress(
+                `Uploading ${index + 1} of ${selectedFiles.length}: ${file.name}`
+            );
+
+            const formData = new FormData();
+
+            /*
+             * IMPORTANT:
+             * The backend route uses:
+             * upload.single("file")
+             *
+             * So the FormData key MUST be "file".
+             */
+
+            formData.append("file", file, file.name);
+
+            try {
+                const response = await API.post(
+                    "/upload",
+                    formData
+                );
+
+                if (
+                    !response.data.success ||
+                    !response.data.file
+                ) {
+                    throw new Error(
+                        response.data.message || "Upload failed."
+                    );
                 }
-                required
-              />
 
-              <label htmlFor="task-description">Description</label>
-              <textarea
-                id="task-description"
-                value={form.description}
-                onChange={(event) =>
-                  setForm((current) => ({
-                    ...current,
-                    description: event.target.value,
-                  }))
-                }
-              />
+                const uploadedFile = response.data.file;
 
-              <div className="task-form-row">
-                <div>
-                  <label htmlFor="task-priority">Priority</label>
-                  <select
-                    id="task-priority"
-                    value={form.priority}
-                    onChange={(event) =>
-                      setForm((current) => ({
-                        ...current,
-                        priority: event.target.value,
-                      }))
-                    }
-                  >
-                    <option>Low</option>
-                    <option>Medium</option>
-                    <option>High</option>
-                  </select>
+                uploadedAttachments.push({
+                    fileName: uploadedFile.fileName,
+                    fileUrl: uploadedFile.fileUrl,
+                    publicId: uploadedFile.publicId,
+                    fileType: uploadedFile.fileType,
+                    format: uploadedFile.format || ""
+                });
+
+            } catch (uploadError) {
+                console.error(
+                    "UPLOAD ERROR:",
+                    uploadError.response?.data || uploadError
+                );
+
+                throw new Error(
+                    `Unable to upload ${file.name}: ${getErrorMessage(uploadError)}`
+                );
+            }
+        }
+
+        return uploadedAttachments;
+    };
+
+    /* =====================================
+       SAVE TASK
+    ===================================== */
+
+    const handleSubmit = async (event) => {
+        event.preventDefault();
+
+        setError("");
+        setUploadProgress("");
+
+        if (!form.title.trim()) {
+            setError("Please enter a task title.");
+            return;
+        }
+
+        try {
+            setUploading(true);
+
+            /*
+             * STEP 1:
+             * Upload newly selected files.
+             */
+
+            const newAttachments = await uploadSelectedFiles();
+
+            /*
+             * STEP 2:
+             * Combine existing and new attachments.
+             */
+
+            const allAttachments = [
+                ...form.attachments,
+                ...newAttachments
+            ];
+
+            /*
+             * STEP 3:
+             * Prepare task information.
+             */
+
+            const taskData = {
+                title: form.title.trim(),
+                description: form.description.trim(),
+                priority: form.priority,
+                status: form.status,
+                dueDate: form.dueDate || null,
+                attachments: allAttachments
+            };
+
+            /*
+             * STEP 4:
+             * Create or update task.
+             */
+
+            if (editingId) {
+                await API.put(
+                    `/tasks/${editingId}`,
+                    taskData
+                );
+            } else {
+                await API.post(
+                    "/tasks",
+                    taskData
+                );
+            }
+
+            /*
+             * STEP 5:
+             * Close modal and refresh tasks.
+             */
+
+            setModalOpen(false);
+            setEditingId(null);
+            setForm(emptyForm);
+            setSelectedFiles([]);
+            setUploadProgress("");
+
+            await fetchTasks();
+
+        } catch (err) {
+            console.error("SAVE TASK ERROR:", err);
+            setError(getErrorMessage(err));
+
+        } finally {
+            setUploading(false);
+        }
+    };
+
+    /* =====================================
+       DELETE TASK
+    ===================================== */
+
+    const deleteTask = async (taskId) => {
+        const confirmed = window.confirm(
+            "Are you sure you want to delete this task?"
+        );
+
+        if (!confirmed) return;
+
+        try {
+            await API.delete(`/tasks/${taskId}`);
+
+            setTasks((previous) =>
+                previous.filter(
+                    (task) => getTaskId(task) !== taskId
+                )
+            );
+
+        } catch (err) {
+            console.error("DELETE TASK ERROR:", err);
+            setError(getErrorMessage(err));
+        }
+    };
+
+    /* =====================================
+       DASHBOARD STATISTICS
+    ===================================== */
+
+    const totalTasks = tasks.length;
+
+    const pendingTasks = tasks.filter(
+        (task) => task.status === "To Do"
+    ).length;
+
+    const inProgressTasks = tasks.filter(
+        (task) => task.status === "In Progress"
+    ).length;
+
+    const completedTasks = tasks.filter(
+        (task) => task.status === "Completed"
+    ).length;
+
+    /* =====================================
+       SEARCH AND FILTER
+    ===================================== */
+
+    const filteredTasks = useMemo(() => {
+        return tasks.filter((task) => {
+            const searchText = search.toLowerCase();
+
+            const matchesSearch =
+                task.title?.toLowerCase().includes(searchText) ||
+                task.description?.toLowerCase().includes(searchText);
+
+            const matchesStatus =
+                filterStatus === "All" ||
+                task.status === filterStatus;
+
+            return matchesSearch && matchesStatus;
+        });
+    }, [tasks, search, filterStatus]);
+
+    /* =====================================
+       STATUS CLASS
+    ===================================== */
+
+    const getStatusClass = (status) => {
+        if (status === "Completed") return "completed";
+        if (status === "In Progress") return "in-progress";
+        return "to-do";
+    };
+
+    /* =====================================
+       RENDER DASHBOARD
+    ===================================== */
+
+    return (
+        <div className="dashboard-layout">
+
+            {/* SIDEBAR */}
+
+            <aside className="dashboard-sidebar">
+
+                <div className="dashboard-brand">
+
+                    <div className="brand-icon">
+                        <LayoutDashboard size={23} />
+                    </div>
+
+                    <div>
+                        <h2>PulseWorks AI</h2>
+                        <span>Secure Workspace</span>
+                    </div>
+
                 </div>
-                <div>
-                  <label htmlFor="task-status">Status</label>
-                  <select
-                    id="task-status"
-                    value={form.status}
-                    onChange={(event) =>
-                      setForm((current) => ({
-                        ...current,
-                        status: event.target.value,
-                      }))
-                    }
-                  >
-                    <option>Pending</option>
-                    <option>In Progress</option>
-                    <option>Completed</option>
-                  </select>
-                </div>
-              </div>
 
-              <div className="task-modal-buttons">
+                <nav className="sidebar-nav">
+
+                    <a
+                        href="/dashboard"
+                        className="sidebar-link active"
+                    >
+                        <LayoutDashboard size={19} />
+                        Dashboard
+                    </a>
+
+                </nav>
+
                 <button
-                  type="button"
-                  className="cancel-task-button"
-                  onClick={closeModal}
+                    className="sidebar-logout"
+                    onClick={handleLogout}
                 >
-                  Cancel
+                    <LogOut size={19} />
+                    Logout
                 </button>
-                <button type="submit" className="save-task-button">
-                  {editingId !== null ? "Save Changes" : "Add Task"}
-                </button>
-              </div>
-            </form>
-          </div>
+
+            </aside>
+
+            {/* MAIN CONTENT */}
+
+            <main className="dashboard-main">
+
+                {/* HEADER */}
+
+                <header className="dashboard-header">
+
+                    <div>
+                        <h1>Dashboard</h1>
+                        <p>
+                            Manage your workspace and track your team's progress.
+                        </p>
+                    </div>
+
+                    <button
+                        className="add-task-button"
+                        onClick={openAddTask}
+                    >
+                        <Plus size={18} />
+                        Add Task
+                    </button>
+
+                </header>
+
+                {error && !modalOpen && (
+                    <div className="dashboard-error">
+                        {error}
+                    </div>
+                )}
+
+                {/* WELCOME BANNER */}
+
+                <section className="welcome-banner">
+
+                    <div>
+                        <span>YOUR WORKSPACE</span>
+
+                        <h2>Welcome to PulseWorks AI!</h2>
+
+                        <p>
+                            Organize your work, manage tasks and track your team's progress.
+                        </p>
+                    </div>
+
+                    <LayoutDashboard size={65} />
+
+                </section>
+
+                {/* STATISTICS */}
+
+                <section className="dashboard-stats">
+
+                    <div className="stat-card">
+                        <div className="stat-icon">
+                            <FileText size={22} />
+                        </div>
+                        <span>Total Tasks</span>
+                        <h2>{totalTasks}</h2>
+                    </div>
+
+                    <div className="stat-card">
+                        <div className="stat-icon">
+                            <Clock size={22} />
+                        </div>
+                        <span>Pending Tasks</span>
+                        <h2>{pendingTasks}</h2>
+                    </div>
+
+                    <div className="stat-card">
+                        <div className="stat-icon">
+                            <CircleAlert size={22} />
+                        </div>
+                        <span>In Progress</span>
+                        <h2>{inProgressTasks}</h2>
+                    </div>
+
+                    <div className="stat-card">
+                        <div className="stat-icon">
+                            <CircleCheck size={22} />
+                        </div>
+                        <span>Completed</span>
+                        <h2>{completedTasks}</h2>
+                    </div>
+
+                </section>
+
+                {/* TASKS */}
+
+                <section className="tasks-panel">
+
+                    <div className="panel-heading">
+                        <h2>My Tasks</h2>
+                        <p>Manage and track your tasks.</p>
+                    </div>
+
+                    {/* SEARCH */}
+
+                    <div className="task-toolbar">
+
+                        <div className="task-search">
+                            <Search size={18} />
+
+                            <input
+                                type="text"
+                                placeholder="Search tasks..."
+                                value={search}
+                                onChange={(event) =>
+                                    setSearch(event.target.value)
+                                }
+                            />
+                        </div>
+
+                        <select
+                            value={filterStatus}
+                            onChange={(event) =>
+                                setFilterStatus(event.target.value)
+                            }
+                        >
+                            <option value="All">All Tasks</option>
+                            <option value="To Do">To Do</option>
+                            <option value="In Progress">In Progress</option>
+                            <option value="Completed">Completed</option>
+                        </select>
+
+                    </div>
+
+                    {/* TASK LIST */}
+
+                    {loading ? (
+
+                        <div className="empty-state">
+                            <LoaderCircle
+                                size={30}
+                                className="loading-icon"
+                            />
+                            <p>Loading your tasks...</p>
+                        </div>
+
+                    ) : filteredTasks.length === 0 ? (
+
+                        <div className="empty-state">
+                            <FolderOpen size={42} />
+                            <h3>No tasks found</h3>
+                            <p>Create your first task to get started.</p>
+
+                            <button
+                                className="add-task-button"
+                                onClick={openAddTask}
+                            >
+                                <Plus size={17} />
+                                Create Task
+                            </button>
+                        </div>
+
+                    ) : (
+
+                        <div className="task-list">
+
+                            {filteredTasks.map((task) => {
+                                const taskId = getTaskId(task);
+
+                                return (
+                                    <article
+                                        className="task-card"
+                                        key={taskId}
+                                    >
+
+                                        <div className="task-card-top">
+
+                                            <div>
+                                                <h3>{task.title}</h3>
+
+                                                <p>
+                                                    {task.description ||
+                                                        "No description provided."}
+                                                </p>
+                                            </div>
+
+                                            <div className="task-actions">
+
+                                                <button
+                                                    type="button"
+                                                    title="Edit task"
+                                                    onClick={() =>
+                                                        openEditTask(task)
+                                                    }
+                                                >
+                                                    <Pencil size={16} />
+                                                </button>
+
+                                                <button
+                                                    type="button"
+                                                    title="Delete task"
+                                                    onClick={() =>
+                                                        deleteTask(taskId)
+                                                    }
+                                                >
+                                                    <Trash2 size={16} />
+                                                </button>
+
+                                            </div>
+
+                                        </div>
+
+                                        {/* STATUS AND PRIORITY */}
+
+                                        <div className="task-meta">
+
+                                            <span
+                                                className={`task-status ${getStatusClass(task.status)}`}
+                                            >
+                                                {task.status}
+                                            </span>
+
+                                            <span
+                                                className={`task-priority ${(task.priority || "Medium").toLowerCase()}`}
+                                            >
+                                                {task.priority} Priority
+                                            </span>
+
+                                            {task.dueDate && (
+                                                <span className="task-status">
+                                                    <CalendarDays
+                                                        size={12}
+                                                        style={{
+                                                            display: "inline",
+                                                            marginRight: 4
+                                                        }}
+                                                    />
+                                                    {formatDate(task.dueDate)}
+                                                </span>
+                                            )}
+
+                                        </div>
+
+                                        {/* ATTACHMENTS */}
+
+                                        {task.attachments?.length > 0 && (
+
+                                            <div className="task-attachments">
+
+                                                <strong>
+                                                    <Paperclip size={15} />
+                                                    Attachments ({task.attachments.length})
+                                                </strong>
+
+                                                <div className="task-attachment-list">
+
+                                                    {task.attachments.map(
+                                                        (attachment, index) => (
+
+                                                            <a
+                                                                key={
+                                                                    attachment._id ||
+                                                                    attachment.publicId ||
+                                                                    index
+                                                                }
+                                                                href={attachment.fileUrl}
+                                                                target="_blank"
+                                                                rel="noopener noreferrer"
+                                                                title={attachment.fileName}
+                                                            >
+
+                                                                {attachment.fileType === "image" ? (
+
+                                                                    <img
+                                                                        src={attachment.fileUrl}
+                                                                        alt={attachment.fileName}
+                                                                    />
+
+                                                                ) : (
+
+                                                                    <FileText size={23} />
+
+                                                                )}
+
+                                                                <span>
+                                                                    {attachment.fileName}
+                                                                </span>
+
+                                                            </a>
+
+                                                        )
+                                                    )}
+
+                                                </div>
+
+                                            </div>
+
+                                        )}
+
+                                    </article>
+                                );
+                            })}
+
+                        </div>
+
+                    )}
+
+                </section>
+
+            </main>
+
+            {/* =================================
+                ADD / EDIT TASK MODAL
+            ================================= */}
+
+            {modalOpen && (
+
+                <div
+                    className="modal-overlay"
+                    onMouseDown={(event) => {
+                        if (
+                            event.target === event.currentTarget &&
+                            !uploading
+                        ) {
+                            closeModal();
+                        }
+                    }}
+                >
+
+                    <div className="task-modal">
+
+                        {/* MODAL HEADER */}
+
+                        <div className="modal-header">
+
+                            <div>
+                                <h2>
+                                    {editingId ? "Update Task" : "Create New Task"}
+                                </h2>
+
+                                <p>
+                                    Add task details and attachments.
+                                </p>
+                            </div>
+
+                            <button
+                                type="button"
+                                onClick={closeModal}
+                                disabled={uploading}
+                            >
+                                <X size={19} />
+                            </button>
+
+                        </div>
+
+                        {/* FORM */}
+
+                        <form onSubmit={handleSubmit}>
+
+                            {/* TITLE */}
+
+                            <div className="form-group">
+
+                                <label htmlFor="task-title">
+                                    Task Title *
+                                </label>
+
+                                <input
+                                    id="task-title"
+                                    type="text"
+                                    name="title"
+                                    placeholder="Enter task title..."
+                                    value={form.title}
+                                    onChange={handleChange}
+                                    maxLength={200}
+                                    required
+                                />
+
+                            </div>
+
+                            {/* DESCRIPTION */}
+
+                            <div className="form-group">
+
+                                <label htmlFor="task-description">
+                                    Description
+                                </label>
+
+                                <textarea
+                                    id="task-description"
+                                    name="description"
+                                    placeholder="Describe your task..."
+                                    value={form.description}
+                                    onChange={handleChange}
+                                    rows={4}
+                                />
+
+                            </div>
+
+                            {/* PRIORITY AND STATUS */}
+
+                            <div className="form-row">
+
+                                <div className="form-group">
+
+                                    <label htmlFor="task-priority">
+                                        Priority
+                                    </label>
+
+                                    <select
+                                        id="task-priority"
+                                        name="priority"
+                                        value={form.priority}
+                                        onChange={handleChange}
+                                    >
+                                        <option value="Low">Low</option>
+                                        <option value="Medium">Medium</option>
+                                        <option value="High">High</option>
+                                    </select>
+
+                                </div>
+
+                                <div className="form-group">
+
+                                    <label htmlFor="task-status">
+                                        Status
+                                    </label>
+
+                                    <select
+                                        id="task-status"
+                                        name="status"
+                                        value={form.status}
+                                        onChange={handleChange}
+                                    >
+                                        <option value="To Do">To Do</option>
+                                        <option value="In Progress">
+                                            In Progress
+                                        </option>
+                                        <option value="Completed">
+                                            Completed
+                                        </option>
+                                    </select>
+
+                                </div>
+
+                            </div>
+
+                            {/* DUE DATE */}
+
+                            <div className="form-group">
+
+                                <label htmlFor="task-due-date">
+                                    Due Date
+                                </label>
+
+                                <input
+                                    id="task-due-date"
+                                    type="date"
+                                    name="dueDate"
+                                    value={form.dueDate}
+                                    onChange={handleChange}
+                                />
+
+                            </div>
+
+                            {/* ATTACHMENTS */}
+
+                            <div className="attachment-section">
+
+                                <div className="attachment-heading">
+                                    Attachments
+                                </div>
+
+                                <label className="normal-attach-button">
+
+                                    <Paperclip size={19} />
+                                    Attach Files
+
+                                    <input
+                                        type="file"
+                                        multiple
+                                        accept="image/*,.pdf,.doc,.docx,.txt,.xls,.xlsx,.ppt,.pptx"
+                                        onChange={handleFileSelect}
+                                        disabled={uploading}
+                                    />
+
+                                </label>
+
+                                <small className="attachment-help">
+                                    Images and documents. Maximum 10 MB per file.
+                                </small>
+
+                                {/* EXISTING ATTACHMENTS */}
+
+                                {form.attachments.length > 0 && (
+
+                                    <div className="selected-files">
+
+                                        {form.attachments.map(
+                                            (attachment, index) => (
+
+                                                <div
+                                                    className="selected-file"
+                                                    key={
+                                                        attachment._id ||
+                                                        attachment.publicId ||
+                                                        index
+                                                    }
+                                                >
+
+                                                    {attachment.fileType === "image" ? (
+                                                        <ImageIcon size={19} />
+                                                    ) : (
+                                                        <FileText size={19} />
+                                                    )}
+
+                                                    <span>
+                                                        {attachment.fileName}
+                                                    </span>
+
+                                                    <button
+                                                        type="button"
+                                                        disabled={uploading}
+                                                        onClick={() =>
+                                                            removeExistingAttachment(index)
+                                                        }
+                                                    >
+                                                        ×
+                                                    </button>
+
+                                                </div>
+
+                                            )
+                                        )}
+
+                                    </div>
+
+                                )}
+
+                                {/* NEWLY SELECTED FILES */}
+
+                                {selectedFiles.length > 0 && (
+
+                                    <div className="selected-files">
+
+                                        {selectedFiles.map((file, index) => (
+
+                                            <div
+                                                className="selected-file"
+                                                key={`${file.name}-${file.lastModified}-${index}`}
+                                            >
+
+                                                {file.type.startsWith("image/") ? (
+                                                    <ImageIcon size={19} />
+                                                ) : (
+                                                    <FileText size={19} />
+                                                )}
+
+                                                <span>
+                                                    {file.name}
+                                                </span>
+
+                                                <button
+                                                    type="button"
+                                                    disabled={uploading}
+                                                    onClick={() =>
+                                                        removeSelectedFile(index)
+                                                    }
+                                                >
+                                                    ×
+                                                </button>
+
+                                            </div>
+
+                                        ))}
+
+                                    </div>
+
+                                )}
+
+                            </div>
+
+                            {/* UPLOAD PROGRESS */}
+
+                            {uploadProgress && (
+                                <div className="dashboard-success">
+                                    <LoaderCircle
+                                        size={15}
+                                        className="loading-icon"
+                                        style={{
+                                            display: "inline",
+                                            marginRight: 7,
+                                            verticalAlign: "middle"
+                                        }}
+                                    />
+                                    {uploadProgress}
+                                </div>
+                            )}
+
+                            {/* ERROR */}
+
+                            {error && (
+                                <div className="dashboard-error">
+                                    {error}
+                                </div>
+                            )}
+
+                            {/* ACTION BUTTONS */}
+
+                            <div className="modal-actions">
+
+                                <button
+                                    type="button"
+                                    className="cancel-button"
+                                    onClick={closeModal}
+                                    disabled={uploading}
+                                >
+                                    Cancel
+                                </button>
+
+                                <button
+                                    type="submit"
+                                    className="save-task-button"
+                                    disabled={uploading}
+                                >
+
+                                    {uploading ? (
+                                        <>
+                                            <LoaderCircle
+                                                size={17}
+                                                className="loading-icon"
+                                            />
+                                            Uploading...
+                                        </>
+                                    ) : (
+                                        editingId
+                                            ? "Update Task"
+                                            : "Save Task"
+                                    )}
+
+                                </button>
+
+                            </div>
+
+                        </form>
+
+                    </div>
+
+                </div>
+
+            )}
+
         </div>
-      )}
-    </div>
-  );
+    );
 }
+
+export default Dashboard;

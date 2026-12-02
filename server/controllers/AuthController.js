@@ -7,20 +7,6 @@ export const registerUser = async (req, res) => {
     try {
         const { name, email, password } = req.body;
 
-        if (!name || !email || !password) {
-            return res.status(400).json({
-                success: false,
-                message: "All fields are required"
-            });
-        }
-
-        if (password.length < 8) {
-            return res.status(400).json({
-                success: false,
-                message: "Password must be at least 8 characters"
-            });
-        }
-
         const normalizedEmail = email.toLowerCase().trim();
 
         const existingUser = await User.findOne({
@@ -30,14 +16,14 @@ export const registerUser = async (req, res) => {
         if (existingUser) {
             return res.status(409).json({
                 success: false,
-                message: "Email already exists"
+                message: "Email already registered"
             });
         }
 
         const hashedPassword = await bcrypt.hash(password, 12);
 
         const user = await User.create({
-            name: name.trim(),
+            name,
             email: normalizedEmail,
             password: hashedPassword,
             role: "member"
@@ -55,15 +41,6 @@ export const registerUser = async (req, res) => {
         });
 
     } catch (error) {
-        console.error("Register Error:", error.message);
-
-        if (error.code === 11000) {
-            return res.status(409).json({
-                success: false,
-                message: "Email already exists"
-            });
-        }
-
         return res.status(500).json({
             success: false,
             message: "Registration failed"
@@ -77,51 +54,39 @@ export const loginUser = async (req, res) => {
     try {
         const { email, password } = req.body;
 
-        if (!email || !password) {
-            return res.status(400).json({
-                success: false,
-                message: "Email and password are required"
-            });
-        }
-
         const user = await User.findOne({
             email: email.toLowerCase().trim()
         });
 
-        if (!user) {
+        if (!user || !user.isActive) {
             return res.status(401).json({
                 success: false,
                 message: "Invalid email or password"
             });
         }
 
-        if (!user.isActive) {
-            return res.status(403).json({
-                success: false,
-                message: "Account is inactive"
-            });
-        }
+        const isPasswordValid = await bcrypt.compare(
+            password,
+            user.password
+        );
 
-        const isMatch = await bcrypt.compare(password, user.password);
-
-        if (!isMatch) {
+        if (!isPasswordValid) {
             return res.status(401).json({
                 success: false,
                 message: "Invalid email or password"
             });
-        }
-
-        if (!process.env.JWT_SECRET) {
-            throw new Error("JWT_SECRET is missing in .env");
         }
 
         const token = jwt.sign(
             {
                 id: user._id.toString(),
-                role: user.role
+                role: user.role,
+                tokenVersion: user.tokenVersion
             },
             process.env.JWT_SECRET,
-            { expiresIn: "1d" }
+            {
+                expiresIn: "1d"
+            }
         );
 
         return res.status(200).json({
@@ -137,11 +102,99 @@ export const loginUser = async (req, res) => {
         });
 
     } catch (error) {
-        console.error("Login Error:", error.message);
-
         return res.status(500).json({
             success: false,
             message: "Login failed"
+        });
+    }
+};
+
+
+// UPDATE PASSWORD
+export const updatePassword = async (req, res) => {
+    try {
+        const { currentPassword, newPassword } = req.body;
+
+        const user = await User.findById(req.user.id);
+
+        if (!user || !user.isActive) {
+            return res.status(404).json({
+                success: false,
+                message: "User not found"
+            });
+        }
+
+        const isCurrentPasswordValid = await bcrypt.compare(
+            currentPassword,
+            user.password
+        );
+
+        if (!isCurrentPasswordValid) {
+            return res.status(400).json({
+                success: false,
+                message: "Current password is incorrect"
+            });
+        }
+
+        const isSamePassword = await bcrypt.compare(
+            newPassword,
+            user.password
+        );
+
+        if (isSamePassword) {
+            return res.status(400).json({
+                success: false,
+                message: "New password must be different"
+            });
+        }
+
+        user.password = await bcrypt.hash(newPassword, 12);
+
+        // REVOKE ALL EXISTING TOKENS
+        user.tokenVersion += 1;
+
+        await user.save();
+
+        return res.status(200).json({
+            success: true,
+            message: "Password updated successfully. Please login again."
+        });
+
+    } catch (error) {
+        return res.status(500).json({
+            success: false,
+            message: "Password update failed"
+        });
+    }
+};
+
+
+// LOGOUT
+export const logoutUser = async (req, res) => {
+    try {
+        const user = await User.findById(req.user.id);
+
+        if (!user) {
+            return res.status(404).json({
+                success: false,
+                message: "User not found"
+            });
+        }
+
+        // REVOKE ALL EXISTING TOKENS
+        user.tokenVersion += 1;
+
+        await user.save();
+
+        return res.status(200).json({
+            success: true,
+            message: "Logout successful. All existing sessions revoked."
+        });
+
+    } catch (error) {
+        return res.status(500).json({
+            success: false,
+            message: "Logout failed"
         });
     }
 };
