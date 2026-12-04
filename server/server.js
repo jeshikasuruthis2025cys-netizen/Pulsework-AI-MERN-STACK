@@ -4,12 +4,18 @@ import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
+import cookieParser from "cookie-parser";
 
 import connectDB from "./config/db.js";
 
-import AuthRoutes from "./routes/AuthRoutes.js";
-import TaskRoutes from "./routes/TaskRoutes.js";
-import UploadRoutes from "./routes/UploadRoutes.js";
+import authRoutes from "./routes/AuthRoutes.js";
+import taskRoutes from "./routes/TaskRoutes.js";
+import uploadRoutes from "./routes/UploadRoutes.js";
+import aiChatRoutes from "./routes/AIChatRoutes.js";
+
+// =====================================
+// INITIALIZE EXPRESS
+// =====================================
 
 const app = express();
 
@@ -19,86 +25,198 @@ const PORT = process.env.PORT || 5000;
 // SECURITY MIDDLEWARE
 // =====================================
 
-app.use(helmet());
-
-app.use(cors({
-    origin: "http://localhost:5173",
-    credentials: true
-}));
-
-app.use(express.json({
-    limit: "10mb"
-}));
-
-app.use(express.urlencoded({
-    extended: true,
-    limit: "10mb"
-}));
+app.use(
+    helmet({
+        crossOriginResourcePolicy: {
+            policy: "cross-origin"
+        }
+    })
+);
 
 // =====================================
-// RATE LIMITER
+// CORS CONFIGURATION
 // =====================================
 
-const limiter = rateLimit({
+const allowedOrigins = [
+    "http://localhost:5173",
+    "http://localhost:5174"
+];
+
+app.use(
+    cors({
+        origin: function (origin, callback) {
+
+            // Allow requests without an origin
+            // such as Postman or server-to-server requests.
+            if (!origin) {
+                return callback(null, true);
+            }
+
+            if (allowedOrigins.includes(origin)) {
+                return callback(null, true);
+            }
+
+            return callback(
+                new Error("Not allowed by CORS")
+            );
+        },
+
+        credentials: true,
+
+        methods: [
+            "GET",
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE",
+            "OPTIONS"
+        ],
+
+        allowedHeaders: [
+            "Content-Type",
+            "Authorization"
+        ]
+    })
+);
+
+// =====================================
+// BODY PARSING
+// =====================================
+
+app.use(
+    express.json({
+        limit: "10mb"
+    })
+);
+
+app.use(
+    express.urlencoded({
+        extended: true,
+        limit: "10mb"
+    })
+);
+
+app.use(cookieParser());
+
+// =====================================
+// API RATE LIMITER
+// =====================================
+
+const apiLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
-    max: 100,
+
+    max: 200,
+
+    standardHeaders: true,
+
+    legacyHeaders: false,
+
     message: {
         success: false,
         message: "Too many requests. Please try again later."
     }
 });
 
-app.use("/api", limiter);
+app.use("/api", apiLimiter);
 
 // =====================================
-// HOME ROUTE
+// ROOT ROUTE
 // =====================================
 
 app.get("/", (req, res) => {
+
     res.status(200).json({
         success: true,
         message: "Welcome to PulseWorks AI Backend",
-        status: "Running"
+        version: "1.0.0"
     });
+
 });
 
 // =====================================
-// API ROUTES
+// HEALTH CHECK
 // =====================================
 
-// AUTHENTICATION
-app.use("/api/auth", AuthRoutes);
+app.get("/api/health", (req, res) => {
 
-// TASK MANAGEMENT
-app.use("/api/tasks", TaskRoutes);
+    res.status(200).json({
+        success: true,
+        message: "PulseWorks AI server is running",
+        database:
+            "Check MongoDB connection in server terminal",
+        timestamp: new Date().toISOString()
+    });
 
-// FILE UPLOAD
-app.use("/api/upload", UploadRoutes);
+});
 
 // =====================================
-// 404 ROUTE
-// Keep this AFTER all API routes
+// AUTHENTICATION ROUTES
+// =====================================
+
+app.use(
+    "/api/auth",
+    authRoutes
+);
+
+// =====================================
+// TASK AND FILE ROUTES
+// =====================================
+
+app.use(
+    "/api/tasks",
+    taskRoutes
+);
+
+app.use(
+    "/api/upload",
+    uploadRoutes
+);
+
+// =====================================
+// GEMINI AI CHATBOT ROUTES
+// =====================================
+
+app.use(
+    "/api/ai",
+    aiChatRoutes
+);
+
+// =====================================
+// 404 HANDLER
 // =====================================
 
 app.use((req, res) => {
+
     res.status(404).json({
         success: false,
-        message: "API route not found",
-        path: req.originalUrl
+        message: `Route not found: ${req.method} ${req.originalUrl}`
     });
+
 });
 
 // =====================================
-// ERROR HANDLER
+// GLOBAL ERROR HANDLER
 // =====================================
 
-app.use((error, req, res, next) => {
-    console.error("SERVER ERROR:", error);
+app.use((err, req, res, next) => {
 
-    res.status(error.status || 500).json({
+    console.error("Server Error:", err.message);
+
+    if (res.headersSent) {
+        return next(err);
+    }
+
+    const statusCode = err.status || 500;
+
+    res.status(statusCode).json({
         success: false,
-        message: error.message || "Internal server error"
+
+        message:
+            process.env.NODE_ENV === "production"
+                ? "Internal server error"
+                : err.message
     });
+
 });
 
 // =====================================
@@ -106,29 +224,50 @@ app.use((error, req, res, next) => {
 // =====================================
 
 const startServer = async () => {
+
     try {
+
+        // Connect MongoDB first
         await connectDB();
 
+        // Start Express server
         app.listen(PORT, () => {
-            console.log("--------------------------------");
-            console.log("       PULSEWORKS AI");
-            console.log("--------------------------------");
-            console.log(`Server: http://localhost:${PORT}`);
-            console.log("MongoDB: Connected");
-            console.log("Helmet: Enabled");
-            console.log("CORS: Enabled");
-            console.log("Express JSON: Enabled");
-            console.log("Rate Limiter: Enabled");
-            console.log("Authentication: Enabled");
-            console.log("Task API: Enabled");
-            console.log("Upload API: Enabled");
-            console.log("--------------------------------");
+
+            console.log("----------------------------------");
+            console.log("PulseWorks AI Server Started");
+            console.log("----------------------------------");
+
+            console.log(
+                `Server: http://localhost:${PORT}`
+            );
+
+            console.log(
+                `API: http://localhost:${PORT}/api`
+            );
+
+            console.log(
+                `Health: http://localhost:${PORT}/api/health`
+            );
+
+            console.log(
+                `AI Chat: http://localhost:${PORT}/api/ai/chat`
+            );
+
+            console.log("----------------------------------");
+
         });
 
     } catch (error) {
-        console.error("SERVER STARTUP FAILED:", error.message);
+
+        console.error(
+            "Failed to start PulseWorks AI:",
+            error.message
+        );
+
         process.exit(1);
+
     }
+
 };
 
 startServer();

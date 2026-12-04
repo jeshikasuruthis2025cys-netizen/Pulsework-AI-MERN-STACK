@@ -1,5 +1,15 @@
 import Task from "../models/Task.js";
 
+const getTaskScope = (user) => {
+  if (user.role === "admin") {
+    return {};
+  }
+
+  return {
+    createdBy: user.id || user._id,
+  };
+};
+
 // =====================================
 // CREATE TASK
 // =====================================
@@ -58,11 +68,7 @@ export const createTask = async (req, res) => {
 
 export const getTasks = async (req, res) => {
   try {
-    const userId = req.user.id || req.user._id;
-
-    const tasks = await Task.find({
-      createdBy: userId,
-    })
+    const tasks = await Task.find(getTaskScope(req.user))
       .populate("assignedTo", "name email")
       .sort({ createdAt: -1 });
 
@@ -88,11 +94,9 @@ export const getTasks = async (req, res) => {
 
 export const getTaskById = async (req, res) => {
   try {
-    const userId = req.user.id || req.user._id;
-
     const task = await Task.findOne({
       _id: req.params.id,
-      createdBy: userId,
+      ...getTaskScope(req.user),
     }).populate("assignedTo", "name email");
 
     if (!task) {
@@ -123,8 +127,6 @@ export const getTaskById = async (req, res) => {
 
 export const updateTask = async (req, res) => {
   try {
-    const userId = req.user.id || req.user._id;
-
     const allowedFields = [
       "title",
       "description",
@@ -175,7 +177,7 @@ export const updateTask = async (req, res) => {
     const task = await Task.findOneAndUpdate(
       {
         _id: req.params.id,
-        createdBy: userId,
+        ...getTaskScope(req.user),
       },
       {
         $set: updates,
@@ -215,11 +217,9 @@ export const updateTask = async (req, res) => {
 
 export const deleteTask = async (req, res) => {
   try {
-    const userId = req.user.id || req.user._id;
-
     const task = await Task.findOneAndDelete({
       _id: req.params.id,
-      createdBy: userId,
+      ...getTaskScope(req.user),
     });
 
     if (!task) {

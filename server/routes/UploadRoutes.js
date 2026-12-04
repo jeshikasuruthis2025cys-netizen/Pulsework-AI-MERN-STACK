@@ -1,31 +1,103 @@
 import express from "express";
+import multer from "multer";
 
 import {
-    uploadFile,
-    getFiles,
-    createFolder,
-    getFolders,
-    deleteFile,
-    deleteFolder
+    uploadFiles
 } from "../controllers/UploadController.js";
 
-import upload from "../middleware/uploadMiddleware.js";
 import authMiddleware from "../middleware/authMiddleware.js";
 
 const router = express.Router();
 
-router.use(authMiddleware);
+// =====================================
+// MULTER CONFIGURATION
+// =====================================
 
-router.post("/", upload.single("file"), uploadFile);
+const storage = multer.memoryStorage();
 
-router.get("/", getFiles);
+const allowedExtensions = [
+    ".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg",
+    ".pdf",
+    ".doc", ".docx",
+    ".xls", ".xlsx",
+    ".ppt", ".pptx",
+    ".txt", ".csv",
+    ".zip", ".rar",
+    ".json", ".xml"
+];
 
-router.delete("/:id", deleteFile);
+const fileFilter = (req, file, callback) => {
 
-router.post("/folders", createFolder);
+    const fileName = file.originalname.toLowerCase();
 
-router.get("/folders", getFolders);
+    const extension = fileName.substring(
+        fileName.lastIndexOf(".")
+    );
 
-router.delete("/folders/:id", deleteFolder);
+    if (allowedExtensions.includes(extension)) {
+        callback(null, true);
+    } else {
+        callback(
+            new Error("This file type is not supported."),
+            false
+        );
+    }
+};
+
+// =====================================
+// MULTER UPLOAD
+// =====================================
+
+const upload = multer({
+
+    storage,
+
+    limits: {
+        fileSize: 100 * 1024 * 1024,
+        files: 20
+    },
+
+    fileFilter
+
+});
+
+// Supports:
+// file       - existing Dashboard.jsx
+// files      - multiple uploads
+// files[]    - multiple uploads
+
+const uploadMiddleware = upload.fields([
+    { name: "file", maxCount: 20 },
+    { name: "files", maxCount: 20 },
+    { name: "files[]", maxCount: 20 }
+]);
+
+// =====================================
+// UPLOAD ROUTE
+// =====================================
+
+router.post(
+    "/",
+    authMiddleware,
+    (req, res, next) => {
+
+        uploadMiddleware(req, res, (error) => {
+
+            if (error) {
+
+                return res.status(400).json({
+                    success: false,
+                    message: error.message
+                });
+
+            }
+
+            next();
+
+        });
+
+    },
+    uploadFiles
+);
 
 export default router;

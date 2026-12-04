@@ -8,7 +8,7 @@ const authMiddleware = async (req, res, next) => {
         if (!authHeader || !authHeader.startsWith("Bearer ")) {
             return res.status(401).json({
                 success: false,
-                message: "Access denied. Please login first."
+                message: "Access token required"
             });
         }
 
@@ -16,29 +16,37 @@ const authMiddleware = async (req, res, next) => {
 
         const decoded = jwt.verify(
             token,
-            process.env.JWT_SECRET
+            process.env.JWT_SECRET,
+            { algorithms: ["HS256"] }
         );
+
+        if (decoded.type !== "access") {
+            return res.status(401).json({
+                success: false,
+                message: "Invalid access token"
+            });
+        }
 
         const user = await User.findById(decoded.id);
 
         if (!user || !user.isActive) {
             return res.status(401).json({
                 success: false,
-                message: "User account is unavailable."
+                message: "Account unavailable"
             });
         }
 
-        // CHECK TOKEN VERSION
         if (decoded.tokenVersion !== user.tokenVersion) {
             return res.status(401).json({
                 success: false,
-                message: "Session expired. Please login again."
+                message: "Session expired. Login again."
             });
         }
 
         req.user = {
             id: user._id.toString(),
-            role: user.role
+            role: user.role,
+            sessionId: decoded.sid
         };
 
         next();
@@ -46,7 +54,7 @@ const authMiddleware = async (req, res, next) => {
     } catch (error) {
         return res.status(401).json({
             success: false,
-            message: "Invalid, expired or revoked token."
+            message: "Invalid or expired access token"
         });
     }
 };

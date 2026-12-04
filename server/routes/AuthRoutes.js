@@ -3,37 +3,72 @@ import express from "express";
 import {
     registerUser,
     loginUser,
+    refreshAccessToken,
+    logoutUser,
+    logoutAllSessions,
     updatePassword,
-    logoutUser
+    forgotPassword,
+    resetPassword,
+    getSessions,
+    revokeSession
 } from "../controllers/AuthController.js";
 
+import authMiddleware from "../middleware/authMiddleware.js";
 import validateMiddleware from "../middleware/validateMiddleware.js";
 
 import {
     registerSchema,
     loginSchema,
-    updatePasswordSchema
+    updatePasswordSchema,
+    forgotPasswordSchema,
+    resetPasswordSchema
 } from "../validations/authValidation.js";
-
-import authMiddleware from "../middleware/authMiddleware.js";
 
 const router = express.Router();
 
-// REGISTER
+// PUBLIC ROUTES
 router.post(
     "/register",
     validateMiddleware(registerSchema),
     registerUser
 );
 
-// LOGIN
 router.post(
     "/login",
     validateMiddleware(loginSchema),
     loginUser
 );
 
-// UPDATE PASSWORD
+router.post(
+    "/refresh",
+    refreshAccessToken
+);
+
+router.post(
+    "/forgot-password",
+    validateMiddleware(forgotPasswordSchema),
+    forgotPassword
+);
+
+router.post(
+    "/reset-password",
+    validateMiddleware(resetPasswordSchema),
+    resetPassword
+);
+
+// PROTECTED ROUTES
+router.post(
+    "/logout",
+    authMiddleware,
+    logoutUser
+);
+
+router.post(
+    "/logout-all",
+    authMiddleware,
+    logoutAllSessions
+);
+
 router.put(
     "/update-password",
     authMiddleware,
@@ -41,11 +76,16 @@ router.put(
     updatePassword
 );
 
-// LOGOUT
-router.post(
-    "/logout",
+router.get(
+    "/sessions",
     authMiddleware,
-    logoutUser
+    getSessions
+);
+
+router.delete(
+    "/sessions/:sessionId",
+    authMiddleware,
+    revokeSession
 );
 
 export default router;

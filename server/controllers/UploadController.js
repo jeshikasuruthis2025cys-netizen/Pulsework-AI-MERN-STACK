@@ -1,393 +1,175 @@
-import cloudinary from "../config/cloudinary.js";
-import File from "../models/File.js";
-import Folder from "../models/Folder.js";
+import cloudinary from "cloudinary";
 
-/* =====================================
-   PULSEWORKS AI - UPLOAD CONTROLLER
-===================================== */
+// =====================================
+// CLOUDINARY CONFIGURATION
+// =====================================
 
-/* CLOUDINARY UPLOAD FUNCTION */
+const cloudinaryV2 = cloudinary.v2;
+
+cloudinaryV2.config({
+    cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+    api_key: process.env.CLOUDINARY_API_KEY,
+    api_secret: process.env.CLOUDINARY_API_SECRET
+});
+
+// =====================================
+// CLOUDINARY UPLOAD FUNCTION
+// =====================================
 
 const uploadToCloudinary = (file) => {
 
     return new Promise((resolve, reject) => {
 
-        const uploadStream = cloudinary.uploader.upload_stream(
+        const extension = file.originalname
+            .split(".")
+            .pop()
+            .toLowerCase();
+
+        const isImage = file.mimetype.startsWith("image/");
+
+        const resourceType = isImage
+            ? "image"
+            : "raw";
+
+        const publicId = `${Date.now()}-${Math.random()
+            .toString(36)
+            .substring(2, 10)}`;
+
+        const stream = cloudinaryV2.uploader.upload_stream(
+
             {
-                folder: "pulseworks",
-                resource_type: "auto",
-                use_filename: true,
-                unique_filename: true
+                folder: "pulseworks/attachments",
+
+                resource_type: resourceType,
+
+                public_id: publicId,
+
+                tags: ["pulseworks", "task-attachment"],
+
+                context: {
+                    original_filename: file.originalname
+                }
             },
 
             (error, result) => {
 
                 if (error) {
-                    reject(error);
-                } else {
-                    resolve(result);
+                    return reject(error);
                 }
 
+                resolve({
+
+                    originalName: file.originalname,
+
+                    fileName: result.public_id,
+
+                    fileUrl: result.secure_url,
+
+                    publicId: result.public_id,
+
+                    resourceType: result.resource_type,
+
+                    format: result.format || extension,
+
+                    size: result.bytes,
+
+                    mimeType: file.mimetype
+
+                });
+
             }
+
         );
 
-        uploadStream.end(file.buffer);
+        stream.end(file.buffer);
 
     });
 
 };
 
+// =====================================
+// UPLOAD FILES CONTROLLER
+// =====================================
 
-/* =====================================
-   1. UPLOAD FILE
-===================================== */
-
-export const uploadFile = async (req, res) => {
-
-    let uploadedPublicId = null;
+export const uploadFiles = async (req, res) => {
 
     try {
 
-        if (!req.file) {
+        // Collect files from all supported field names
 
-            return res.status(400).json({
-                success: false,
-                message: "Please select a file."
-            });
+        const files = [
 
-        }
+            ...(req.files?.file || []),
 
-        const userId = req.user.id || req.user._id;
+            ...(req.files?.files || []),
 
-        // Upload to Cloudinary
-        const result = await uploadToCloudinary(req.file);
+            ...(req.files?.["files[]"] || [])
 
-        uploadedPublicId = result.public_id;
+        ];
 
-        // Save file information in MongoDB
-        const savedFile = await File.create({
-
-            fileName: req.file.originalname,
-
-            fileUrl: result.secure_url,
-
-            publicId: result.public_id,
-
-            fileType: req.file.mimetype.startsWith("image/")
-                ? "image"
-                : "file",
-
-            format: result.format || "",
-
-            folder: "General",
-
-            uploadedBy: userId
-
-        });
-
-        return res.status(201).json({
-
-            success: true,
-
-            message: "File uploaded successfully!",
-
-            file: savedFile
-
-        });
-
-    } catch (error) {
-
-        console.error("UPLOAD ERROR:", error);
-
-        // Clean up Cloudinary asset if MongoDB saving fails
-        if (uploadedPublicId) {
-
-            try {
-                await cloudinary.uploader.destroy(
-                    uploadedPublicId,
-                    { resource_type: "image" }
-                );
-            } catch (cleanupError) {
-                console.error("CLOUDINARY CLEANUP ERROR:", cleanupError);
-            }
-
-        }
-
-        return res.status(500).json({
-
-            success: false,
-
-            message: "File upload failed."
-
-        });
-
-    }
-
-};
-
-
-/* =====================================
-   2. GET USER FILES
-===================================== */
-
-export const getFiles = async (req, res) => {
-
-    try {
-
-        const userId = req.user.id || req.user._id;
-
-        const files = await File.find({
-            uploadedBy: userId
-        }).sort({ createdAt: -1 });
-
-        return res.status(200).json({
-
-            success: true,
-
-            count: files.length,
-
-            files
-
-        });
-
-    } catch (error) {
-
-        console.error("GET FILES ERROR:", error);
-
-        return res.status(500).json({
-
-            success: false,
-
-            message: "Unable to retrieve files."
-
-        });
-
-    }
-
-};
-
-
-/* =====================================
-   3. CREATE FOLDER
-===================================== */
-
-export const createFolder = async (req, res) => {
-
-    try {
-
-        const { folderName, description } = req.body;
-
-        if (!folderName || !folderName.trim()) {
+        if (!files.length) {
 
             return res.status(400).json({
 
                 success: false,
 
-                message: "Folder name is required."
+                message: "Please select at least one file."
 
             });
 
         }
 
-        const userId = req.user.id || req.user._id;
+        // Check Cloudinary configuration
 
-        const folder = await Folder.create({
+        if (
+            !process.env.CLOUDINARY_CLOUD_NAME ||
+            !process.env.CLOUDINARY_API_KEY ||
+            !process.env.CLOUDINARY_API_SECRET
+        ) {
 
-            folderName: folderName.trim(),
-
-            description: description || "",
-
-            createdBy: userId
-
-        });
-
-        return res.status(201).json({
-
-            success: true,
-
-            message: "Folder created successfully!",
-
-            folder
-
-        });
-
-    } catch (error) {
-
-        console.error("CREATE FOLDER ERROR:", error);
-
-        if (error.code === 11000) {
-
-            return res.status(409).json({
+            return res.status(500).json({
 
                 success: false,
 
-                message: "This folder already exists."
+                message: "Cloudinary configuration is missing."
 
             });
 
         }
 
-        return res.status(500).json({
+        // Upload all files
 
-            success: false,
+        const uploadedFiles = await Promise.all(
 
-            message: "Unable to create folder."
+            files.map(file => uploadToCloudinary(file))
 
-        });
-
-    }
-
-};
-
-
-/* =====================================
-   4. GET FOLDERS
-===================================== */
-
-export const getFolders = async (req, res) => {
-
-    try {
-
-        const userId = req.user.id || req.user._id;
-
-        const folders = await Folder.find({
-
-            createdBy: userId
-
-        }).sort({ createdAt: -1 });
+        );
 
         return res.status(200).json({
 
             success: true,
 
-            count: folders.length,
+            message: "Files uploaded successfully.",
 
-            folders
+            files: uploadedFiles,
 
-        });
+            // Compatibility with existing single-file frontend
 
-    } catch (error) {
-
-        console.error("GET FOLDERS ERROR:", error);
-
-        return res.status(500).json({
-
-            success: false,
-
-            message: "Unable to retrieve folders."
-
-        });
-
-    }
-
-};
-
-
-/* =====================================
-   5. DELETE FILE
-===================================== */
-
-export const deleteFile = async (req, res) => {
-
-    try {
-
-        const userId = req.user.id || req.user._id;
-
-        const file = await File.findOne({
-
-            _id: req.params.id,
-
-            uploadedBy: userId
-
-        });
-
-        if (!file) {
-
-            return res.status(404).json({
-
-                success: false,
-
-                message: "File not found."
-
-            });
-
-        }
-
-        // Delete MongoDB record
-        await File.deleteOne({ _id: file._id });
-
-        return res.status(200).json({
-
-            success: true,
-
-            message: "File record deleted successfully."
+            file: uploadedFiles[0]
 
         });
 
     } catch (error) {
 
-        console.error("DELETE FILE ERROR:", error);
+        console.error("FILE UPLOAD ERROR:", error);
 
         return res.status(500).json({
 
             success: false,
 
-            message: "Unable to delete file."
+            message: "File upload failed.",
 
-        });
-
-    }
-
-};
-
-
-/* =====================================
-   6. DELETE FOLDER
-===================================== */
-
-export const deleteFolder = async (req, res) => {
-
-    try {
-
-        const userId = req.user.id || req.user._id;
-
-        const folder = await Folder.findOneAndDelete({
-
-            _id: req.params.id,
-
-            createdBy: userId
-
-        });
-
-        if (!folder) {
-
-            return res.status(404).json({
-
-                success: false,
-
-                message: "Folder not found."
-
-            });
-
-        }
-
-        return res.status(200).json({
-
-            success: true,
-
-            message: "Folder deleted successfully."
-
-        });
-
-    } catch (error) {
-
-        console.error("DELETE FOLDER ERROR:", error);
-
-        return res.status(500).json({
-
-            success: false,
-
-            message: "Unable to delete folder."
+            error: error.message
 
         });
 

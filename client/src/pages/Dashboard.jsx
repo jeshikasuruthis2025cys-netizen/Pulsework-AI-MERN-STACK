@@ -17,10 +17,14 @@ import {
     Trash2,
     CalendarDays,
     Image as ImageIcon,
-    FolderOpen
+    FolderOpen,
+    Download,
+    ExternalLink
 } from "lucide-react";
 
 import API from "../services/api";
+import { useAuth } from "../App";
+import AIChatbox from "../components/AIChatbox";
 
 import "./Dashboard.css";
 import "./DashboardAttachments.css";
@@ -28,7 +32,9 @@ import "./DashboardAttachments.css";
 /* =========================================
    CONFIGURATION
 ========================================= */
-const MAX_FILE_SIZE = 10 * 1024 * 1024;
+
+const MAX_FILE_SIZE = 100 * 1024 * 1024;
+const MAX_FILES = 20;
 
 const emptyForm = {
     title: "",
@@ -77,12 +83,23 @@ const getDateInputValue = (date) => {
     return `${year}-${month}-${day}`;
 };
 
+const formatFileSize = (bytes) => {
+    if (!bytes) return "";
+
+    if (bytes < 1024 * 1024) {
+        return `${(bytes / 1024).toFixed(1)} KB`;
+    }
+
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+};
+
 /* =========================================
    DASHBOARD COMPONENT
 ========================================= */
 
 function Dashboard() {
     const navigate = useNavigate();
+    const { logout } = useAuth();
 
     const [tasks, setTasks] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -130,12 +147,12 @@ function Dashboard() {
        LOGOUT
     ===================================== */
 
-    const handleLogout = () => {
-        localStorage.removeItem("pulseworksUser");
+    const handleLogout = async () => {
+        await logout();
         localStorage.removeItem("pulseworks_token");
+        localStorage.removeItem("pulseworks_refresh_token");
         localStorage.removeItem("token");
-
-        navigate("/login");
+        navigate("/login", { replace: true });
     };
 
     /* =====================================
@@ -182,7 +199,7 @@ function Dashboard() {
 
         setModalOpen(false);
         setEditingId(null);
-        setForm(emptyForm);
+        setForm({ ...emptyForm });
         setSelectedFiles([]);
         setError("");
         setUploadProgress("");
@@ -210,34 +227,38 @@ function Dashboard() {
 
         setError("");
 
-        const validFiles = [];
+        setSelectedFiles((previous) => {
+            const updatedFiles = [...previous];
 
-        for (const file of files) {
-            if (file.size > MAX_FILE_SIZE) {
-                setError(
-                    `${file.name} is larger than 10 MB. Please select a smaller file.`
+            for (const file of files) {
+
+                if (file.size > MAX_FILE_SIZE) {
+                    setError(
+                        `${file.name} exceeds the 100 MB per-file limit.`
+                    );
+                    continue;
+                }
+
+                const duplicate = updatedFiles.some(
+                    (existing) =>
+                        existing.name === file.name &&
+                        existing.size === file.size &&
+                        existing.lastModified === file.lastModified
                 );
-                continue;
+
+                if (!duplicate) {
+                    updatedFiles.push(file);
+                }
             }
 
-            const duplicate = selectedFiles.some(
-                (existingFile) =>
-                    existingFile.name === file.name &&
-                    existingFile.size === file.size &&
-                    existingFile.lastModified === file.lastModified
-            );
-
-            if (!duplicate) {
-                validFiles.push(file);
+            if (updatedFiles.length > MAX_FILES) {
+                setError(`You can select up to ${MAX_FILES} files.`);
+                return previous;
             }
-        }
 
-        setSelectedFiles((previous) => [
-            ...previous,
-            ...validFiles
-        ]);
+            return updatedFiles;
+        });
 
-        // Reset input so the same file can be selected again.
         event.target.value = "";
     };
 
@@ -265,69 +286,82 @@ function Dashboard() {
     };
 
     /* =====================================
-       UPLOAD FILES TO CLOUDINARY
+       UPLOAD FILES
     ===================================== */
 
     const uploadSelectedFiles = async () => {
-        const uploadedAttachments = [];
 
-        for (let index = 0; index < selectedFiles.length; index++) {
-            const file = selectedFiles[index];
-
-            setUploadProgress(
-                `Uploading ${index + 1} of ${selectedFiles.length}: ${file.name}`
-            );
-
-            const formData = new FormData();
-
-            /*
-             * IMPORTANT:
-             * The backend route uses:
-             * upload.single("file")
-             *
-             * So the FormData key MUST be "file".
-             */
-
-            formData.append("file", file, file.name);
-
-            try {
-                const response = await API.post(
-                    "/upload",
-                    formData
-                );
-
-                if (
-                    !response.data.success ||
-                    !response.data.file
-                ) {
-                    throw new Error(
-                        response.data.message || "Upload failed."
-                    );
-                }
-
-                const uploadedFile = response.data.file;
-
-                uploadedAttachments.push({
-                    fileName: uploadedFile.fileName,
-                    fileUrl: uploadedFile.fileUrl,
-                    publicId: uploadedFile.publicId,
-                    fileType: uploadedFile.fileType,
-                    format: uploadedFile.format || ""
-                });
-
-            } catch (uploadError) {
-                console.error(
-                    "UPLOAD ERROR:",
-                    uploadError.response?.data || uploadError
-                );
-
-                throw new Error(
-                    `Unable to upload ${file.name}: ${getErrorMessage(uploadError)}`
-                );
-            }
+        if (selectedFiles.length === 0) {
+            return [];
         }
 
-        return uploadedAttachments;
+        const formData = new FormData();
+
+        selectedFiles.forEach((file) => {
+            formData.append("files", file, file.name);
+        });
+
+        setUploadProgress(
+            `Uploading ${selectedFiles.length} file(s)...`
+        );
+
+        try {
+
+            const response = await API.post(
+                "/upload",
+                formData,
+                {
+                    onUploadProgress: (progressEvent) => {
+
+                        if (!progressEvent.total) return;
+
+                        const percentage = Math.round(
+                            (progressEvent.loaded * 100) /
+                            progressEvent.total
+                        );
+
+                        setUploadProgress(
+                            `Uploading files: ${percentage}%`
+                        );
+                    }
+                }
+            );
+
+            const uploadedFiles = response.data.files || [];
+
+            if (
+                !response.data.success ||
+                uploadedFiles.length !== selectedFiles.length
+            ) {
+                throw new Error(
+                    response.data.message ||
+                    "Some files could not be uploaded."
+                );
+            }
+
+            return uploadedFiles.map((file) => ({
+                fileName: file.originalName || file.fileName,
+                fileUrl: file.fileUrl,
+                publicId: file.publicId,
+
+                fileType: file.mimeType?.startsWith("image/")
+                    ? "image"
+                    : "document",
+
+                format: file.format || "",
+                size: file.size || 0,
+                mimeType: file.mimeType || ""
+            }));
+
+        } catch (uploadError) {
+
+            console.error(
+                "UPLOAD ERROR:",
+                uploadError.response?.data || uploadError
+            );
+
+            throw new Error(getErrorMessage(uploadError));
+        }
     };
 
     /* =====================================
@@ -346,29 +380,21 @@ function Dashboard() {
         }
 
         try {
+
             setUploading(true);
 
-            /*
-             * STEP 1:
-             * Upload newly selected files.
-             */
+            // STEP 1: Upload new attachments.
 
             const newAttachments = await uploadSelectedFiles();
 
-            /*
-             * STEP 2:
-             * Combine existing and new attachments.
-             */
+            // STEP 2: Combine old and new attachments.
 
             const allAttachments = [
                 ...form.attachments,
                 ...newAttachments
             ];
 
-            /*
-             * STEP 3:
-             * Prepare task information.
-             */
+            // STEP 3: Prepare task information.
 
             const taskData = {
                 title: form.title.trim(),
@@ -379,37 +405,36 @@ function Dashboard() {
                 attachments: allAttachments
             };
 
-            /*
-             * STEP 4:
-             * Create or update task.
-             */
+            // STEP 4: Create or update task.
 
             if (editingId) {
+
                 await API.put(
                     `/tasks/${editingId}`,
                     taskData
                 );
+
             } else {
+
                 await API.post(
                     "/tasks",
                     taskData
                 );
+
             }
 
-            /*
-             * STEP 5:
-             * Close modal and refresh tasks.
-             */
+            // STEP 5: Reset and refresh.
 
             setModalOpen(false);
             setEditingId(null);
-            setForm(emptyForm);
+            setForm({ ...emptyForm });
             setSelectedFiles([]);
             setUploadProgress("");
 
             await fetchTasks();
 
         } catch (err) {
+
             console.error("SAVE TASK ERROR:", err);
             setError(getErrorMessage(err));
 
@@ -423,6 +448,7 @@ function Dashboard() {
     ===================================== */
 
     const deleteTask = async (taskId) => {
+
         const confirmed = window.confirm(
             "Are you sure you want to delete this task?"
         );
@@ -430,6 +456,7 @@ function Dashboard() {
         if (!confirmed) return;
 
         try {
+
             await API.delete(`/tasks/${taskId}`);
 
             setTasks((previous) =>
@@ -439,8 +466,10 @@ function Dashboard() {
             );
 
         } catch (err) {
+
             console.error("DELETE TASK ERROR:", err);
             setError(getErrorMessage(err));
+
         }
     };
 
@@ -467,7 +496,9 @@ function Dashboard() {
     ===================================== */
 
     const filteredTasks = useMemo(() => {
+
         return tasks.filter((task) => {
+
             const searchText = search.toLowerCase();
 
             const matchesSearch =
@@ -480,6 +511,7 @@ function Dashboard() {
 
             return matchesSearch && matchesStatus;
         });
+
     }, [tasks, search, filterStatus]);
 
     /* =====================================
@@ -487,8 +519,11 @@ function Dashboard() {
     ===================================== */
 
     const getStatusClass = (status) => {
+
         if (status === "Completed") return "completed";
+
         if (status === "In Progress") return "in-progress";
+
         return "to-do";
     };
 
@@ -497,6 +532,7 @@ function Dashboard() {
     ===================================== */
 
     return (
+
         <div className="dashboard-layout">
 
             {/* SIDEBAR */}
@@ -518,13 +554,13 @@ function Dashboard() {
 
                 <nav className="sidebar-nav">
 
-                    <a
-                        href="/dashboard"
+                    <button
+                        type="button"
                         className="sidebar-link active"
                     >
                         <LayoutDashboard size={19} />
                         Dashboard
-                    </a>
+                    </button>
 
                 </nav>
 
@@ -548,6 +584,7 @@ function Dashboard() {
 
                     <div>
                         <h1>Dashboard</h1>
+
                         <p>
                             Manage your workspace and track your team's progress.
                         </p>
@@ -564,9 +601,11 @@ function Dashboard() {
                 </header>
 
                 {error && !modalOpen && (
+
                     <div className="dashboard-error">
                         {error}
                     </div>
+
                 )}
 
                 {/* WELCOME BANNER */}
@@ -592,53 +631,71 @@ function Dashboard() {
                 <section className="dashboard-stats">
 
                     <div className="stat-card">
+
                         <div className="stat-icon">
                             <FileText size={22} />
                         </div>
+
                         <span>Total Tasks</span>
                         <h2>{totalTasks}</h2>
+
                     </div>
 
                     <div className="stat-card">
+
                         <div className="stat-icon">
                             <Clock size={22} />
                         </div>
+
                         <span>Pending Tasks</span>
                         <h2>{pendingTasks}</h2>
+
                     </div>
 
                     <div className="stat-card">
+
                         <div className="stat-icon">
                             <CircleAlert size={22} />
                         </div>
+
                         <span>In Progress</span>
                         <h2>{inProgressTasks}</h2>
+
                     </div>
 
                     <div className="stat-card">
+
                         <div className="stat-icon">
                             <CircleCheck size={22} />
                         </div>
+
                         <span>Completed</span>
                         <h2>{completedTasks}</h2>
+
                     </div>
 
                 </section>
 
-                {/* TASKS */}
+                {/* TASK PANEL */}
 
                 <section className="tasks-panel">
 
                     <div className="panel-heading">
+
                         <h2>My Tasks</h2>
-                        <p>Manage and track your tasks.</p>
+
+                        <p>
+                            Manage and track your tasks.
+                        </p>
+
                     </div>
 
-                    {/* SEARCH */}
+                    {/* SEARCH AND FILTER */}
 
                     <div className="task-toolbar">
 
                         <div className="task-search">
+
                             <Search size={18} />
 
                             <input
@@ -649,6 +706,7 @@ function Dashboard() {
                                     setSearch(event.target.value)
                                 }
                             />
+
                         </div>
 
                         <select
@@ -657,10 +715,12 @@ function Dashboard() {
                                 setFilterStatus(event.target.value)
                             }
                         >
+
                             <option value="All">All Tasks</option>
                             <option value="To Do">To Do</option>
                             <option value="In Progress">In Progress</option>
                             <option value="Completed">Completed</option>
+
                         </select>
 
                     </div>
@@ -670,19 +730,27 @@ function Dashboard() {
                     {loading ? (
 
                         <div className="empty-state">
+
                             <LoaderCircle
                                 size={30}
                                 className="loading-icon"
                             />
+
                             <p>Loading your tasks...</p>
+
                         </div>
 
                     ) : filteredTasks.length === 0 ? (
 
                         <div className="empty-state">
+
                             <FolderOpen size={42} />
+
                             <h3>No tasks found</h3>
-                            <p>Create your first task to get started.</p>
+
+                            <p>
+                                Create your first task to get started.
+                            </p>
 
                             <button
                                 className="add-task-button"
@@ -691,6 +759,7 @@ function Dashboard() {
                                 <Plus size={17} />
                                 Create Task
                             </button>
+
                         </div>
 
                     ) : (
@@ -698,23 +767,29 @@ function Dashboard() {
                         <div className="task-list">
 
                             {filteredTasks.map((task) => {
+
                                 const taskId = getTaskId(task);
 
                                 return (
+
                                     <article
                                         className="task-card"
                                         key={taskId}
                                     >
 
+                                        {/* TASK HEADER */}
+
                                         <div className="task-card-top">
 
                                             <div>
+
                                                 <h3>{task.title}</h3>
 
                                                 <p>
                                                     {task.description ||
                                                         "No description provided."}
                                                 </p>
+
                                             </div>
 
                                             <div className="task-actions">
@@ -756,11 +831,13 @@ function Dashboard() {
                                             <span
                                                 className={`task-priority ${(task.priority || "Medium").toLowerCase()}`}
                                             >
-                                                {task.priority} Priority
+                                                {task.priority || "Medium"} Priority
                                             </span>
 
                                             {task.dueDate && (
+
                                                 <span className="task-status">
+
                                                     <CalendarDays
                                                         size={12}
                                                         style={{
@@ -768,8 +845,11 @@ function Dashboard() {
                                                             marginRight: 4
                                                         }}
                                                     />
+
                                                     {formatDate(task.dueDate)}
+
                                                 </span>
+
                                             )}
 
                                         </div>
@@ -790,36 +870,51 @@ function Dashboard() {
                                                     {task.attachments.map(
                                                         (attachment, index) => (
 
-                                                            <a
+                                                            <div
+                                                                className="task-attachment-item"
                                                                 key={
                                                                     attachment._id ||
                                                                     attachment.publicId ||
                                                                     index
                                                                 }
-                                                                href={attachment.fileUrl}
-                                                                target="_blank"
-                                                                rel="noopener noreferrer"
-                                                                title={attachment.fileName}
                                                             >
 
-                                                                {attachment.fileType === "image" ? (
+                                                                <a
+                                                                    href={attachment.fileUrl}
+                                                                    target="_blank"
+                                                                    rel="noopener noreferrer"
+                                                                    title={attachment.fileName}
+                                                                >
 
-                                                                    <img
-                                                                        src={attachment.fileUrl}
-                                                                        alt={attachment.fileName}
-                                                                    />
+                                                                    {attachment.fileType === "image" ? (
 
-                                                                ) : (
+                                                                        <img
+                                                                            src={attachment.fileUrl}
+                                                                            alt={attachment.fileName}
+                                                                        />
 
-                                                                    <FileText size={23} />
+                                                                    ) : (
 
-                                                                )}
+                                                                        <FileText size={23} />
 
-                                                                <span>
-                                                                    {attachment.fileName}
-                                                                </span>
+                                                                    )}
 
-                                                            </a>
+                                                                    <span>
+                                                                        {attachment.fileName}
+                                                                    </span>
+
+                                                                </a>
+
+                                                                <a
+                                                                    href={attachment.fileUrl}
+                                                                    target="_blank"
+                                                                    rel="noopener noreferrer"
+                                                                    title="Open attachment"
+                                                                >
+                                                                    <ExternalLink size={15} />
+                                                                </a>
+
+                                                            </div>
 
                                                         )
                                                     )}
@@ -831,7 +926,9 @@ function Dashboard() {
                                         )}
 
                                     </article>
+
                                 );
+
                             })}
 
                         </div>
@@ -839,6 +936,8 @@ function Dashboard() {
                     )}
 
                 </section>
+
+                <AIChatbox tasks={tasks} />
 
             </main>
 
@@ -851,12 +950,14 @@ function Dashboard() {
                 <div
                     className="modal-overlay"
                     onMouseDown={(event) => {
+
                         if (
                             event.target === event.currentTarget &&
                             !uploading
                         ) {
                             closeModal();
                         }
+
                     }}
                 >
 
@@ -867,13 +968,17 @@ function Dashboard() {
                         <div className="modal-header">
 
                             <div>
+
                                 <h2>
-                                    {editingId ? "Update Task" : "Create New Task"}
+                                    {editingId
+                                        ? "Update Task"
+                                        : "Create New Task"}
                                 </h2>
 
                                 <p>
                                     Add task details and attachments.
                                 </p>
+
                             </div>
 
                             <button
@@ -946,9 +1051,11 @@ function Dashboard() {
                                         value={form.priority}
                                         onChange={handleChange}
                                     >
+
                                         <option value="Low">Low</option>
                                         <option value="Medium">Medium</option>
                                         <option value="High">High</option>
+
                                     </select>
 
                                 </div>
@@ -965,13 +1072,17 @@ function Dashboard() {
                                         value={form.status}
                                         onChange={handleChange}
                                     >
+
                                         <option value="To Do">To Do</option>
+
                                         <option value="In Progress">
                                             In Progress
                                         </option>
+
                                         <option value="Completed">
                                             Completed
                                         </option>
+
                                     </select>
 
                                 </div>
@@ -1004,23 +1115,48 @@ function Dashboard() {
                                     Attachments
                                 </div>
 
-                                <label className="normal-attach-button">
+                                {/* FILE AND FOLDER UPLOAD */}
 
-                                    <Paperclip size={19} />
-                                    Attach Files
+                                <div className="attachment-upload-options">
 
-                                    <input
-                                        type="file"
-                                        multiple
-                                        accept="image/*,.pdf,.doc,.docx,.txt,.xls,.xlsx,.ppt,.pptx"
-                                        onChange={handleFileSelect}
-                                        disabled={uploading}
-                                    />
+                                    <label className="normal-attach-button">
 
-                                </label>
+                                        <Paperclip size={19} />
+
+                                        Attach Files
+
+                                        <input
+                                            type="file"
+                                            multiple
+                                            accept="image/*,.pdf,.doc,.docx,.txt,.xls,.xlsx,.ppt,.pptx,.csv,.zip,.rar,.json,.xml"
+                                            onChange={handleFileSelect}
+                                            disabled={uploading}
+                                        />
+
+                                    </label>
+
+                                    <label className="normal-attach-button">
+
+                                        <FolderOpen size={19} />
+
+                                        Upload Folder
+
+                                        <input
+                                            type="file"
+                                            multiple
+                                            webkitdirectory=""
+                                            directory=""
+                                            onChange={handleFileSelect}
+                                            disabled={uploading}
+                                        />
+
+                                    </label>
+
+                                </div>
 
                                 <small className="attachment-help">
-                                    Images and documents. Maximum 10 MB per file.
+                                    Select multiple files or an entire folder.
+                                    Maximum 100 MB per file.
                                 </small>
 
                                 {/* EXISTING ATTACHMENTS */}
@@ -1028,6 +1164,8 @@ function Dashboard() {
                                 {form.attachments.length > 0 && (
 
                                     <div className="selected-files">
+
+                                        <strong>Existing attachments</strong>
 
                                         {form.attachments.map(
                                             (attachment, index) => (
@@ -1058,7 +1196,7 @@ function Dashboard() {
                                                             removeExistingAttachment(index)
                                                         }
                                                     >
-                                                        ×
+                                                        <X size={17} />
                                                     </button>
 
                                                 </div>
@@ -1070,11 +1208,15 @@ function Dashboard() {
 
                                 )}
 
-                                {/* NEWLY SELECTED FILES */}
+                                {/* NEW FILES */}
 
                                 {selectedFiles.length > 0 && (
 
                                     <div className="selected-files">
+
+                                        <strong>
+                                            Newly selected files ({selectedFiles.length})
+                                        </strong>
 
                                         {selectedFiles.map((file, index) => (
 
@@ -1091,6 +1233,11 @@ function Dashboard() {
 
                                                 <span>
                                                     {file.name}
+                                                    {file.size > 0 && (
+                                                        <small>
+                                                            {" "}({formatFileSize(file.size)})
+                                                        </small>
+                                                    )}
                                                 </span>
 
                                                 <button
@@ -1100,7 +1247,7 @@ function Dashboard() {
                                                         removeSelectedFile(index)
                                                     }
                                                 >
-                                                    ×
+                                                    <X size={17} />
                                                 </button>
 
                                             </div>
@@ -1116,7 +1263,9 @@ function Dashboard() {
                             {/* UPLOAD PROGRESS */}
 
                             {uploadProgress && (
+
                                 <div className="dashboard-success">
+
                                     <LoaderCircle
                                         size={15}
                                         className="loading-icon"
@@ -1126,16 +1275,21 @@ function Dashboard() {
                                             verticalAlign: "middle"
                                         }}
                                     />
+
                                     {uploadProgress}
+
                                 </div>
+
                             )}
 
                             {/* ERROR */}
 
                             {error && (
+
                                 <div className="dashboard-error">
                                     {error}
                                 </div>
+
                             )}
 
                             {/* ACTION BUTTONS */}
@@ -1158,17 +1312,22 @@ function Dashboard() {
                                 >
 
                                     {uploading ? (
+
                                         <>
                                             <LoaderCircle
                                                 size={17}
                                                 className="loading-icon"
                                             />
-                                            Uploading...
+
+                                            Saving...
                                         </>
+
                                     ) : (
+
                                         editingId
                                             ? "Update Task"
                                             : "Save Task"
+
                                     )}
 
                                 </button>
@@ -1184,6 +1343,7 @@ function Dashboard() {
             )}
 
         </div>
+
     );
 }
 

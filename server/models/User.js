@@ -5,9 +5,9 @@ const userSchema = new mongoose.Schema(
         name: {
             type: String,
             required: true,
-            trim: true
+            trim: true,
+            maxlength: 100
         },
-
         email: {
             type: String,
             required: true,
@@ -15,28 +15,34 @@ const userSchema = new mongoose.Schema(
             lowercase: true,
             trim: true
         },
-
         password: {
             type: String,
             required: true,
-            minlength: 8
+            minlength: 8,
+            select: false
         },
-
         role: {
             type: String,
             enum: ["admin", "member"],
             default: "member"
         },
-
         isActive: {
             type: Boolean,
             default: true
         },
-
-        // JWT TOKEN VERSION
         tokenVersion: {
             type: Number,
             default: 0
+        },
+        resetPasswordToken: {
+            type: String,
+            default: null,
+            select: false
+        },
+        resetPasswordExpires: {
+            type: Date,
+            default: null,
+            select: false
         }
     },
     {

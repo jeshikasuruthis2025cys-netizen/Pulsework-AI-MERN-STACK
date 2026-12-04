@@ -1,6 +1,14 @@
 import { z } from "zod";
 
-// REGISTER VALIDATION
+const strongPassword = z
+    .string()
+    .min(8, "Password must contain at least 8 characters")
+    .max(128, "Password must not exceed 128 characters")
+    .regex(/[A-Z]/, "Include one uppercase letter")
+    .regex(/[a-z]/, "Include one lowercase letter")
+    .regex(/[0-9]/, "Include one number")
+    .regex(/[^A-Za-z0-9]/, "Include one special character");
+
 export const registerSchema = z.object({
     name: z.string()
         .trim()
@@ -9,39 +17,31 @@ export const registerSchema = z.object({
 
     email: z.string()
         .trim()
-        .email("Enter a valid email address"),
+        .email("Enter a valid email address")
+        .transform(value => value.toLowerCase()),
 
-    password: z.string()
-        .min(8, "Password must contain at least 8 characters")
-        .max(128, "Password cannot exceed 128 characters")
-        .regex(/[A-Z]/, "Include one uppercase letter")
-        .regex(/[a-z]/, "Include one lowercase letter")
-        .regex(/[0-9]/, "Include one number")
-        .regex(/[^A-Za-z0-9]/, "Include one special character")
+    password: strongPassword
 });
 
-
-// LOGIN VALIDATION
 export const loginSchema = z.object({
     email: z.string()
         .trim()
-        .email("Enter a valid email address"),
+        .email("Enter a valid email address")
+        .transform(value => value.toLowerCase()),
 
-    password: z.string()
-        .min(1, "Password is required")
+    password: z.string().min(1, "Password is required")
 });
 
-
-// PASSWORD UPDATE VALIDATION
 export const updatePasswordSchema = z.object({
-    currentPassword: z.string()
-        .min(1, "Current password is required"),
+    currentPassword: z.string().min(1),
+    newPassword: strongPassword
+});
 
-    newPassword: z.string()
-        .min(8, "Password must contain at least 8 characters")
-        .max(128, "Password cannot exceed 128 characters")
-        .regex(/[A-Z]/, "Include one uppercase letter")
-        .regex(/[a-z]/, "Include one lowercase letter")
-        .regex(/[0-9]/, "Include one number")
-        .regex(/[^A-Za-z0-9]/, "Include one special character")
+export const forgotPasswordSchema = z.object({
+    email: z.string().trim().email()
+});
+
+export const resetPasswordSchema = z.object({
+    token: z.string().min(1),
+    newPassword: strongPassword
 });
